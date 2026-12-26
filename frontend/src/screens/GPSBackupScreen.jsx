@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { StyleSheet, View, Text, Switch, TouchableOpacity, Alert, SafeAreaView, Platform, ScrollView } from 'react-native';
+import { StyleSheet, View, Text, Switch, TouchableOpacity, Alert, Platform, ScrollView } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { locationService } from '../services/api';
 import * as Location from 'expo-location';
+import * as Battery from 'expo-battery';
 import MapView, { Marker, Polyline } from 'react-native-maps';
 import { auth } from '../firebase'; 
 
@@ -27,8 +29,13 @@ export default function GPSBackupScreen({ navigation }) {
         try {
             const { status } = await Location.requestForegroundPermissionsAsync();
             if (status === 'granted') {
-                const loc = await Location.getCurrentPositionAsync({});
-                setCurrentLocation(loc.coords);
+                const lastKnown = await Location.getLastKnownPositionAsync({});
+                if (lastKnown?.coords) {
+                    setCurrentLocation(lastKnown.coords);
+                } else {
+                    const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+                    setCurrentLocation(loc.coords);
+                }
             }
             
             // Get History
@@ -85,7 +92,11 @@ export default function GPSBackupScreen({ navigation }) {
 
     const triggerBackup = async () => {
         try {
-            const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+            const [location, rawBattery] = await Promise.all([
+                Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+                Battery.getBatteryLevelAsync().catch(() => null),
+            ]);
+            const batteryLevel = rawBattery !== null && rawBattery >= 0 ? Math.round(rawBattery * 100) : null;
             const payload = {
                 userId,
                 location: {
@@ -93,7 +104,7 @@ export default function GPSBackupScreen({ navigation }) {
                     lon: location.coords.longitude
                 },
                 riskScore: 0,
-                batteryLevel: 100,
+                batteryLevel,
                 gpsStatus: "Backup Active"
             };
 
@@ -216,7 +227,7 @@ export default function GPSBackupScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-    safeArea: { flex: 1, backgroundColor: '#f8fafc', paddingTop: Platform.OS === 'android' ? 30 : 0 },
+    safeArea: { flex: 1, backgroundColor: '#f8fafc' },
     header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingVertical: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
     backButton: { padding: 4 },
     headerTitleContainer: { flexDirection: 'row', alignItems: 'center' },

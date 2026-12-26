@@ -30,9 +30,19 @@ export default function ConnectScreen({ navigation }) {
             const user = authService.getCurrentUser();
             if (user) {
                 const response = await familyService.getConnectMembers(user.uid);
-                if (response.data) setConnectMembers(response.data);
+                if (response.data) {
+                    setConnectMembers(response.data);
+                    await AsyncStorage.setItem(CONNECT_MEMBERS_KEY, JSON.stringify(response.data));
+                    return;
+                }
             }
-        } catch (error) { console.log(error); }
+        } catch (error) {
+            console.warn("Connect load offline fallback:", error.message);
+        }
+        try {
+            const cached = await AsyncStorage.getItem(CONNECT_MEMBERS_KEY);
+            if (cached) setConnectMembers(JSON.parse(cached));
+        } catch (e) { console.warn(e.message); }
     };
 
     const saveConnectMember = async () => {
@@ -56,7 +66,11 @@ export default function ConnectScreen({ navigation }) {
         const updatedMembers = [...connectMembers, newMember];
         try {
             await familyService.addConnectMember(user.uid, newMember);
-            
+        } catch (error) {
+            console.warn("Save API failed, saved locally:", error.message);
+        }
+        try {
+            await AsyncStorage.setItem(CONNECT_MEMBERS_KEY, JSON.stringify(updatedMembers));
             setConnectMembers(updatedMembers);
             setShowAddConnect(false);
             setConnectName('');
@@ -64,9 +78,9 @@ export default function ConnectScreen({ navigation }) {
             setConnectRelation('');
             setHomeLocation(null);
             Alert.alert("Saved", "Connection saved successfully.");
-        } catch (error) { 
-            console.log("Save error:", error);
-            Alert.alert("Error", "Could not save connection to database."); 
+        } catch (error) {
+            console.warn("Save error:", error.message);
+            Alert.alert("Error", "Could not save connection.");
         }
     };
 
@@ -91,9 +105,12 @@ export default function ConnectScreen({ navigation }) {
             const user = authService.getCurrentUser();
             if (user) {
                 await familyService.removeConnectMember(user.uid, id);
-                setConnectMembers(updatedMembers);
             }
-        } catch (error) { console.log(error); }
+        } catch (error) {
+            console.warn("Remove API failed, removing locally:", error.message);
+        }
+        setConnectMembers(updatedMembers);
+        await AsyncStorage.setItem(CONNECT_MEMBERS_KEY, JSON.stringify(updatedMembers));
     };
 
     const handleCall = (phone) => Linking.openURL(`tel:${phone}`);

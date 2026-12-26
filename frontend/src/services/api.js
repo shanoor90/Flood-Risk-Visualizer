@@ -1,4 +1,5 @@
 import axios from 'axios';
+import * as Linking from 'expo-linking';
 import { db } from '../firebase';
 import {
     collection,
@@ -15,11 +16,26 @@ import {
     serverTimestamp
 } from 'firebase/firestore';
 
-// Keep backend URL for services that need server-side logic (like Weather/Risk calculation)
-const BASE_URL = 'http://192.168.8.195:5000/api/v1';
+// Auto-detect backend host from Expo dev URL so switching Wi-Fi/hotspot works without manual edits
+function resolveBaseUrl() {
+    try {
+        const expoUrl = Linking.createURL('/');
+        const match = expoUrl.match(/\/\/(\d{1,3}(?:\.\d{1,3}){3})/);
+        if (match && match[1]) {
+            return `http://${match[1]}:5000/api/v1`;
+        }
+    } catch {
+        // Ignore and use fallback below
+    }
+    return 'http://192.168.8.101:5000/api/v1';
+}
+
+const BASE_URL = resolveBaseUrl();
+console.log('[API] BASE_URL:', BASE_URL);
 
 const api = axios.create({
     baseURL: BASE_URL,
+    timeout: 8000,
     headers: {
         'Content-Type': 'application/json',
     },
@@ -38,8 +54,42 @@ const convertTimestamp = (docData) => {
     return data;
 };
 
+// In-memory cache & in-flight deduplication for risk data
+const RISK_CACHE_TTL = 2 * 60 * 1000; // 2 minutes
+const riskCache = {};
+const riskInFlight = {};
+let lastRiskData = null;
+
 export const riskService = {
-    getRiskData: (lat, lon) => api.get(`/risk?lat=${lat}&lon=${lon}`),
+    getCachedRiskData: () => lastRiskData,
+    getRiskData: async (lat, lon, { forceRefresh = false } = {}) => {
+        const parsedLat = Number(lat);
+        const parsedLon = Number(lon);
+        const cacheKey = `${parsedLat.toFixed(2)},${parsedLon.toFixed(2)}`;
+        const now = Date.now();
+
+        if (!forceRefresh && riskCache[cacheKey] && (now - riskCache[cacheKey].timestamp < RISK_CACHE_TTL)) {
+            lastRiskData = riskCache[cacheKey].data;
+            return { data: riskCache[cacheKey].data };
+        }
+
+        if (!forceRefresh && riskInFlight[cacheKey]) {
+            return riskInFlight[cacheKey];
+        }
+
+        const request = api.get(`/risk?lat=${parsedLat}&lon=${parsedLon}`)
+            .then((response) => {
+                riskCache[cacheKey] = { data: response.data, timestamp: Date.now() };
+                lastRiskData = response.data;
+                return response;
+            })
+            .finally(() => {
+                delete riskInFlight[cacheKey];
+            });
+
+        riskInFlight[cacheKey] = request;
+        return request;
+    },
 };
 
 export const sosService = {
@@ -170,7 +220,9 @@ export const locationService = {
                 userId,
                 location,
                 riskScore,
-                batteryLevel: batteryLevel !== undefined ? Math.round(batteryLevel * 100) : null, // Convert 0.85 to 85
+                batteryLevel: batteryLevel !== undefined && batteryLevel !== null
+                    ? (batteryLevel <= 1 ? Math.round(batteryLevel * 100) : Math.round(batteryLevel))
+                    : null,
                 gpsStatus: gpsStatus || "Active",
                 timestamp: serverTimestamp()
             });

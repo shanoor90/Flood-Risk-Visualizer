@@ -1,47 +1,67 @@
 import React from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, ScrollView, RefreshControl, SafeAreaView, Platform } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, ScrollView, RefreshControl, ActivityIndicator } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { riskService } from '../services/api';
 
-export default function RiskDetailScreen({ navigation }) {
-    const [data, setData] = React.useState(null);
-    const [loading, setLoading] = React.useState(true);
+const DEFAULT_COORDS = { lat: 6.9271, lon: 79.8612 }; // Colombo fallback
+
+async function getLocationWithTimeout(timeoutMs = 3000) {
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status !== 'granted') return DEFAULT_COORDS;
+
+    const lastKnown = await Location.getLastKnownPositionAsync({});
+    if (lastKnown?.coords) {
+        return { lat: lastKnown.coords.latitude, lon: lastKnown.coords.longitude };
+    }
+
+    const locationPromise = Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    let timerId;
+    const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => reject(new Error('Location timeout')), timeoutMs);
+    });
+
+    try {
+        const location = await Promise.race([locationPromise, timeoutPromise]);
+        clearTimeout(timerId);
+        return { lat: location.coords.latitude, lon: location.coords.longitude };
+    } catch {
+        clearTimeout(timerId);
+        return DEFAULT_COORDS;
+    }
+}
+
+export default function RiskDetailScreen({ navigation, route }) {
+    const initialData = route?.params?.initialData || riskService.getCachedRiskData() || null;
+    const [data, setData] = React.useState(initialData);
+    const [loading, setLoading] = React.useState(!initialData);
     const [refreshing, setRefreshing] = React.useState(false);
+    const [error, setError] = React.useState(null);
 
-    const fetchData = async () => {
+    const fetchData = React.useCallback(async (forceRefresh = false) => {
         try {
-            let { status } = await Location.requestForegroundPermissionsAsync();
-            let lat = 6.9271, lon = 79.8612; // Default (Colombo)
-
-            if (status === 'granted') {
-                let location = await Location.getLastKnownPositionAsync({});
-                if (!location) {
-                    location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-                }
-                lat = location.coords.latitude;
-                lon = location.coords.longitude;
-            }
-
-            const response = await riskService.getRiskData(lat, lon);
-            console.log("Risk Data Response:", response.data);
+            setError(null);
+            const { lat, lon } = await getLocationWithTimeout(3000);
+            const response = await riskService.getRiskData(lat, lon, { forceRefresh });
             setData(response.data);
         } catch (err) {
-            console.error("Risk Fetch Error:", err);
+            console.warn("Risk Fetch Error:", err.message);
+            setError("Unable to reach the weather server. Pull down to retry.");
         } finally {
             setLoading(false);
             setRefreshing(false);
         }
-    };
+    }, []);
 
     React.useEffect(() => {
-        fetchData();
-    }, []);
+        fetchData(false);
+    }, [fetchData]);
 
     const onRefresh = React.useCallback(() => {
         setRefreshing(true);
-        fetchData();
-    }, []);
+        fetchData(true);
+    }, [fetchData]);
 
     const weather = data?.weather;
     const risk = data?.risk;
@@ -81,10 +101,19 @@ export default function RiskDetailScreen({ navigation }) {
             >
                 {loading ? (
                     <View style={styles.loadingContainer}>
+                        <ActivityIndicator size="large" color="#1e3a8a" style={{ marginBottom: 12 }} />
                         <Text style={styles.loadingText}>Calculating risk stats...</Text>
                     </View>
                 ) : (
                     <View style={styles.container}>
+                        {error && (
+                            <View style={styles.errorBanner}>
+                                <Text style={styles.errorText}>{error}</Text>
+                                <TouchableOpacity onPress={() => { setRefreshing(true); fetchData(true); }} style={styles.retryButton}>
+                                    <Text style={styles.retryText}>Retry</Text>
+                                </TouchableOpacity>
+                            </View>
+                        )}
                         
                         {/* 🟢 Current Risk Score Card */}
                         <View style={styles.scoreCard}>
@@ -134,24 +163,28 @@ export default function RiskDetailScreen({ navigation }) {
                                 <View style={[styles.highlightBadge, { backgroundColor: '#22c55e' }]}>
                                     <Text style={styles.highlightText}>LOW</Text>
                                 </View>
+                                <Text style={styles.thresholdText}>  0 – 30</Text>
                             </View>
                             
                             <View style={styles.thresholdRow}>
                                 <View style={[styles.highlightBadge, { backgroundColor: '#eab308' }]}>
                                     <Text style={styles.highlightText}>MODERATE</Text>
                                 </View>
+                                <Text style={styles.thresholdText}>  31 – 55</Text>
                             </View>
                             
                             <View style={styles.thresholdRow}>
                                 <View style={[styles.highlightBadge, { backgroundColor: '#f97316' }]}>
                                     <Text style={styles.highlightText}>HIGH</Text>
                                 </View>
+                                <Text style={styles.thresholdText}>  56 – 80</Text>
                             </View>
                             
                             <View style={styles.thresholdRow}>
                                 <View style={[styles.highlightBadge, { backgroundColor: '#ef4444' }]}>
                                     <Text style={styles.highlightText}>SEVERE</Text>
                                 </View>
+                                <Text style={styles.thresholdText}>  &gt; 80</Text>
                             </View>
                             
                             <View style={styles.divider} />
@@ -181,7 +214,34 @@ const styles = StyleSheet.create({
     safeArea: {
         flex: 1,
         backgroundColor: '#f8fafc', // Light slate background
-        paddingTop: Platform.OS === 'android' ? 30 : 0,
+    },
+    errorBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: '#fef2f2',
+        borderWidth: 1,
+        borderColor: '#fecaca',
+        borderRadius: 12,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        gap: 10,
+    },
+    errorText: {
+        flex: 1,
+        fontSize: 13,
+        color: '#991b1b',
+    },
+    retryButton: {
+        backgroundColor: '#dc2626',
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 8,
+    },
+    retryText: {
+        color: '#fff',
+        fontSize: 12,
+        fontWeight: 'bold',
     },
     header: {
         flexDirection: 'row',

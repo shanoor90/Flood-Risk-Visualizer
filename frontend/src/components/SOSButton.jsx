@@ -5,21 +5,35 @@ import { LinearGradient } from 'expo-linear-gradient';
 import GlassTiltCard from './GlassTiltCard';
 import * as Location from 'expo-location';
 import { sosService } from '../services/api';
+import { authService } from '../services/authService';
 
 export default function SOSButton() {
   const handlePress = async () => {
     const emergencyNumber = '0778644924';
     
-    // 1. Get Location
+    // 1. Get Location (fast last-known + 3s timeout fallback)
     let locationData = { lat: 6.9271, lon: 79.8612 }; 
     try {
         let { status } = await Location.requestForegroundPermissionsAsync();
         if (status === 'granted') {
-            let userLoc = await Location.getCurrentPositionAsync({});
-            locationData = { lat: userLoc.coords.latitude, lon: userLoc.coords.longitude };
+            let userLoc = await Location.getLastKnownPositionAsync({});
+            if (!userLoc) {
+                let timerId;
+                const timeoutPromise = new Promise((_, reject) => {
+                    timerId = setTimeout(() => reject(new Error('Location timeout')), 3000);
+                });
+                userLoc = await Promise.race([
+                    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+                    timeoutPromise
+                ]);
+                clearTimeout(timerId);
+            }
+            if (userLoc?.coords) {
+                locationData = { lat: userLoc.coords.latitude, lon: userLoc.coords.longitude };
+            }
         }
     } catch (e) {
-        console.log("Location Error:", e);
+        console.log("Location Error:", e.message);
     }
 
     const mapsUrl = `https://maps.google.com/?q=${locationData.lat},${locationData.lon}`;
@@ -50,12 +64,13 @@ export default function SOSButton() {
     );
 
     // 3. Always Log to Backend
+    const currentUser = authService.getCurrentUser();
     sosService.sendSOS({
-        userId: "user_123", 
+        userId: currentUser?.uid || "anonymous", 
         location: locationData,
         riskLevel: "HIGH", 
         riskScore: 65
-    }).catch(err => console.error("Backend SOS Error:", err));
+    }).catch(err => console.warn("Backend SOS Error:", err.message));
   };
 
   return (

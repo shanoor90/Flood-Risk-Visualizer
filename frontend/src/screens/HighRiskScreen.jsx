@@ -10,7 +10,8 @@ export default function HighRiskScreen({ navigation }) {
     const [isHighRisk, setIsHighRisk] = useState(false);
     const [userId, setUserId] = useState(null);
     // Pulse animation for the active indicator
-    const pulseAnim = new Animated.Value(1);
+    const pulseAnim = React.useRef(new Animated.Value(1)).current;
+    const pulseLoopRef = React.useRef(null);
 
     useEffect(() => {
         const user = authService.getCurrentUser();
@@ -19,6 +20,9 @@ export default function HighRiskScreen({ navigation }) {
             fetchStatus(user.uid);
         }
         startPulse();
+        return () => {
+            if (pulseLoopRef.current) pulseLoopRef.current.stop();
+        };
     }, []);
 
     const fetchStatus = async (uid) => {
@@ -33,7 +37,7 @@ export default function HighRiskScreen({ navigation }) {
     };
 
     const startPulse = () => {
-        Animated.loop(
+        pulseLoopRef.current = Animated.loop(
             Animated.sequence([
                 Animated.timing(pulseAnim, {
                     toValue: 1.2,
@@ -48,7 +52,8 @@ export default function HighRiskScreen({ navigation }) {
                     useNativeDriver: true,
                 }),
             ])
-        ).start();
+        );
+        pulseLoopRef.current.start();
     };
 
     return (

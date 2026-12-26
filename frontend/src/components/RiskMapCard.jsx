@@ -23,7 +23,7 @@ export default function RiskMapCard({ onPress }) {
         const response = await riskService.getRiskData(lat, lon);
         if (isMounted) setRiskData(response.data);
       } catch (error) {
-        console.error("Error fetching risk data:", error);
+        console.warn("Error fetching risk data:", error.message);
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -41,25 +41,30 @@ export default function RiskMapCard({ onPress }) {
         }
 
         // 1. Try to get the last known location for immediate display
+        let lastKnownBucket = null;
         const lastKnown = await Location.getLastKnownPositionAsync({});
         if (lastKnown && isMounted) {
             const loc = { lat: lastKnown.coords.latitude, lon: lastKnown.coords.longitude };
+            lastKnownBucket = `${loc.lat.toFixed(2)},${loc.lon.toFixed(2)}`;
             setUserLocation(loc);
             fetchRisk(loc.lat, loc.lon);
         }
 
         // 2. Refresh with fresh location (with timeout race)
         const locationPromise = Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        const timeoutPromise = new Promise((resolve, reject) => 
-            setTimeout(() => reject(new Error("Location timeout")), 5000)
+        const timeoutPromise = new Promise((resolve, reject) =>
+            setTimeout(() => reject(new Error("Location timeout")), 3000)
         );
 
         try {
             const location = await Promise.race([locationPromise, timeoutPromise]);
             if (isMounted && location) {
                 const loc = { lat: location.coords.latitude, lon: location.coords.longitude };
+                const freshBucket = `${loc.lat.toFixed(2)},${loc.lon.toFixed(2)}`;
                 setUserLocation(loc); // Update map immediately
-                fetchRisk(loc.lat, loc.lon);
+                if (freshBucket !== lastKnownBucket) {
+                    fetchRisk(loc.lat, loc.lon);
+                }
             }
         } catch (e) {
             console.log("Location fetch timed out or failed, using fallback/last known if available.");
@@ -85,14 +90,20 @@ export default function RiskMapCard({ onPress }) {
   }, []);
 
   const riskLevel = riskData?.risk?.level || 'LOW';
-  const riskScore = riskData?.risk?.score || 0;
-  const riskColor = riskData?.risk?.color || '#4ade80';
-  const lastUpdated = riskData?.risk?.lastUpdated || 'N/A';
+  const riskScore = riskData?.risk?.score ?? 0;
+  const numericScore = Number.isFinite(parseFloat(riskScore)) ? parseFloat(riskScore) : 0;
+  const riskColor = riskData?.risk?.color || '#16a34a';
+  const rawLastUpdated = riskData?.risk?.lastUpdated;
+  const lastUpdated = (() => {
+    if (!rawLastUpdated) return 'Syncing...';
+    const d = new Date(rawLastUpdated);
+    return Number.isNaN(d.getTime()) ? String(rawLastUpdated) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  })();
 
   const displayLocation = riskData?.location || userLocation;
 
   return (
-    <TouchableOpacity onPress={onPress} activeOpacity={0.9}>
+    <TouchableOpacity onPress={() => onPress && onPress(riskData)} activeOpacity={0.9}>
       <GlassTiltCard style={styles.card}>
       <View style={styles.header}>
         <Text style={styles.title}>Flood Risk Visualization</Text>
@@ -121,7 +132,7 @@ export default function RiskMapCard({ onPress }) {
                 end={{ x: 1, y: 0 }}
                 style={styles.gradientBar}
             />
-            <View style={[styles.indicator, { left: `${Math.min(100, riskScore)}%` }]} /> 
+            <View style={[styles.indicator, { left: `${Math.max(0, Math.min(96, numericScore))}%` }]} /> 
         </View>
         <Text style={[styles.riskStatus, { color: riskColor }]}>{riskLevel} Risk</Text>
       </View>

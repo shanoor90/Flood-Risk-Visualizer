@@ -3,6 +3,7 @@ import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import GlassTiltCard from './GlassTiltCard';
 import { locationService, guideService } from '../services/api';
+import { authService } from '../services/authService';
 
 export default function InfoCard({ type, onPress }) {
     const isTracking = type === 'tracking';
@@ -13,14 +14,15 @@ export default function InfoCard({ type, onPress }) {
         const fetchData = async () => {
             try {
                 if (isTracking) {
-                    const response = await locationService.getHistory("user_123");
-                    setData(response.data[0]); // Show latest location log
+                    const uid = authService.getCurrentUser()?.uid || "user_123";
+                    const response = await locationService.getHistory(uid);
+                    setData(response.data?.[0] || null); // Show latest location log
                 } else {
                     const response = await guideService.getGuide();
                     setData(response.data);
                 }
             } catch (error) {
-                console.error("InfoCard Fetch Error:", error);
+                console.warn("InfoCard Fetch Error:", error.message);
             } finally {
                 setLoading(false);
             }
@@ -30,8 +32,8 @@ export default function InfoCard({ type, onPress }) {
 
     const title = isTracking ? "Last Known Location" : "Offline Survival Guide";
     const desc = isTracking 
-        ? (data ? `Last seen at ${data.location.lat}, ${data.location.lon}` : "Updating tracking history...")
-        : (data ? `${data.tips.length} Safety Tips Available Offline` : "Emergency information bundle.");
+        ? (data?.location ? `Last seen at ${Number(data.location.lat).toFixed(4)}, ${Number(data.location.lon).toFixed(4)}` : "Updating tracking history...")
+        : (data?.tips ? `${data.tips.length} Safety Tips Available Offline` : "Emergency information bundle.");
     
     return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.9}>
@@ -60,7 +62,6 @@ export default function InfoCard({ type, onPress }) {
 
 const styles = StyleSheet.create({
   card: {
-    marginBottom: 12,
     marginBottom: 12,
     // flex: 1, // Removed to allow natural height sizing
   },

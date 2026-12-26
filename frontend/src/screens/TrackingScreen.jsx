@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { StyleSheet, View, Text, Switch, TouchableOpacity, Alert, ActivityIndicator, SafeAreaView, Platform, ScrollView, Linking } from 'react-native';
+import { StyleSheet, View, Text, Switch, TouchableOpacity, Alert, ActivityIndicator, Platform, ScrollView, Linking } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Battery from 'expo-battery';
 import * as SMS from 'expo-sms';
@@ -254,7 +255,6 @@ const styles = StyleSheet.create({
     safeArea: {
         flex: 1,
         backgroundColor: '#e8f5e9', // Light green theme as per screenshot
-        paddingTop: Platform.OS === 'android' ? 30 : 0,
     },
     header: {
         flexDirection: 'row',

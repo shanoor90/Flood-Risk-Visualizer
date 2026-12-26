@@ -3,6 +3,7 @@ import { StyleSheet, View, Text, ScrollView, TouchableOpacity, Switch, FlatList,
 import DetailLayout from '../components/DetailLayout';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { sosService } from '../services/api';
+import { authService } from '../services/authService';
 
 // Mock Government Updates
 const GOV_UPDATES = [
@@ -33,7 +34,9 @@ export default function AutomaticAlertsScreen({ navigation }) {
                     onPress: async () => {
                         try {
                             // Example trigger
+                            const user = authService.getCurrentUser();
                             await sosService.triggerSOS({
+                                userId: user?.uid || 'anonymous',
                                 type: "EXTREME_DANGER",
                                 location: { lat: 6.9271, lon: 79.8612 } // mock loc
                             });

@@ -1,23 +1,27 @@
 {
-    "expo": {
-        "name": "Flood Risk Visualizer",
-        "slug": "flood-risk-visualizer",
-        "version": "1.0.0",
-        "orientation": "portrait",
-        "userInterfaceStyle": "light",
-        "assetBundlePatterns": [
-            "**/*"
-        ],
-        "ios": {
-            "supportsTablet": true
-        },
-        "android": {
-            "adaptiveIcon": {
-                "backgroundColor": "#ffffff"
-            },
-            "package": "com.project.floodvisualizer",
-            "googleServicesFile": "./google-services.json"
-        },
-        "web": {}
-    }
+  "expo": {
+    "name": "Flood Risk Visualizer",
+    "slug": "flood-risk-visualizer",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#ffffff"
+      },
+      "package": "com.project.floodvisualizer",
+      "googleServicesFile": "./google-services.json"
+    },
+    "web": {},
+    "plugins": [
+      "expo-status-bar",
+      "expo-font"
+    ]
+  }
 }

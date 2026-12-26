@@ -1,9 +1,39 @@
 import React, { useState } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, ScrollView, Alert, SafeAreaView, Platform, Linking } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, ScrollView, Alert, Linking } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
+import * as Battery from 'expo-battery';
 import { sosService } from '../services/api';
 import { dataService } from '../services/dataService';
 import { authService } from '../services/authService';
+
+const DEFAULT_COORDS = { lat: 6.9271, lon: 79.8612 };
+
+async function getQuickLocation() {
+    try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status !== 'granted') return DEFAULT_COORDS;
+
+        const lastKnown = await Location.getLastKnownPositionAsync({});
+        if (lastKnown?.coords) {
+            return { lat: lastKnown.coords.latitude, lon: lastKnown.coords.longitude };
+        }
+
+        let timerId;
+        const timeoutPromise = new Promise((_, reject) => {
+            timerId = setTimeout(() => reject(new Error('Location timeout')), 3000);
+        });
+        const loc = await Promise.race([
+            Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+            timeoutPromise
+        ]);
+        clearTimeout(timerId);
+        return { lat: loc.coords.latitude, lon: loc.coords.longitude };
+    } catch {
+        return DEFAULT_COORDS;
+    }
+}
 
 export default function SOSScreen({ navigation }) {
     const [loading, setLoading] = useState(false);
@@ -17,21 +47,25 @@ export default function SOSScreen({ navigation }) {
                 return;
             }
 
-            // Get location (mocking for now, usually would use Expo Location)
-            const location = { lat: 6.9271, lon: 79.8612 }; 
+            const [location, rawBattery] = await Promise.all([
+                getQuickLocation(),
+                Battery.getBatteryLevelAsync().catch(() => null),
+            ]);
+            const batteryLevel = rawBattery !== null && rawBattery >= 0 ? Math.round(rawBattery * 100) : 'N/A';
 
             await sosService.triggerSOS({
                 userId: user.uid,
-                coords: location,
-                battery: 85 // Mock battery
+                location,
+                batteryLevel
             });
 
-            // Also save to Firestore
-            await dataService.saveSOSAlert({
+            // Also save to Firestore (non-blocking if rules restrict writes)
+            dataService.saveSOSAlert({
                 userId: user.uid,
-                location: location,
+                location,
+                batteryLevel,
                 status: 'active'
-            });
+            }).catch((e) => console.warn("Firestore SOS backup skipped:", e.message));
 
             Alert.alert("SOS Triggered", "Emergency contacts have been notified.");
         } catch (error) {
@@ -90,7 +124,7 @@ export default function SOSScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-    safeArea: { flex: 1, backgroundColor: '#fff', paddingTop: Platform.OS === 'android' ? 30 : 0 },
+    safeArea: { flex: 1, backgroundColor: '#fff' },
     header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16 },
     headerTitle: { fontSize: 20, fontWeight: 'bold', color: '#1e3a8a' },
     container: { padding: 20 },

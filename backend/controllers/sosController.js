@@ -3,24 +3,25 @@ const admin = require('firebase-admin');
 
 exports.sendSOS = async (req, res) => {
     try {
-        // Renamed/Extended logic for /trigger-sos
-        // Accepts: userId, location, batteryLevel
-        const { userId, location, riskLevel, riskScore, batteryLevel } = req.body;
+        // Accepts: userId, location (or legacy coords), batteryLevel (or legacy battery)
+        const { userId, location, coords, riskLevel, riskScore, batteryLevel, battery } = req.body;
+        const resolvedLocation = location || coords;
+        const resolvedBattery = batteryLevel ?? battery ?? 'N/A';
 
-        if (!userId || !location) {
+        if (!userId || !resolvedLocation) {
             return res.status(400).json({ error: "UserId and Location are required" });
         }
 
         // Generate Google Maps Navigation Link
         // Format: https://www.google.com/maps/dir/?api=1&destination=lat,long
-        const mapsLink = `https://www.google.com/maps/dir/?api=1&destination=${location.lat},${location.lon}`;
+        const mapsLink = `https://www.google.com/maps/dir/?api=1&destination=${resolvedLocation.lat},${resolvedLocation.lon}`;
 
         const sosAlert = {
             userId,
-            location, // { lat, lon }
+            location: resolvedLocation, // { lat, lon }
             riskLevel: riskLevel || 'UNKNOWN',
             riskScore: riskScore || 0,
-            batteryLevel: batteryLevel || 'N/A',
+            batteryLevel: resolvedBattery,
             mapsLink,
             timestamp: admin.firestore.FieldValue.serverTimestamp(),
             status: 'ACTIVE'

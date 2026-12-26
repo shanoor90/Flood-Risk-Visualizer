@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, Switch, Alert, SafeAreaView, Platform, ScrollView } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, Switch, Alert, Platform, ScrollView } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -30,13 +31,15 @@ export default function BreadcrumbScreen({ navigation }) {
     const [currentPos, setCurrentPos] = useState(null);
     const [bearingToSafe, setBearingToSafe] = useState(0);
     const mapRef = useRef(null);
-    let headingSub = useRef(null);
+    const headingSub = useRef(null);
+    const autoDropIntervalRef = useRef(null);
 
     useEffect(() => {
         loadData();
         setupLocationTracking();
         return () => {
             if (headingSub.current) headingSub.current.remove();
+            if (autoDropIntervalRef.current) clearInterval(autoDropIntervalRef.current);
         };
     }, []);
 
@@ -62,17 +65,40 @@ export default function BreadcrumbScreen({ navigation }) {
     const setupLocationTracking = async () => {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (status !== 'granted') return;
-        
-        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
-        setCurrentPos({ lat: loc.coords.latitude, lon: loc.coords.longitude });
+
+        // Fast path: show last known position immediately so map doesn't hang
+        const lastKnown = await Location.getLastKnownPositionAsync({});
+        if (lastKnown?.coords) {
+            setCurrentPos({ lat: lastKnown.coords.latitude, lon: lastKnown.coords.longitude });
+        }
+
+        try {
+            let timerId;
+            const timeoutPromise = new Promise((_, reject) => {
+                timerId = setTimeout(() => reject(new Error('GPS timeout')), 4000);
+            });
+            const loc = await Promise.race([
+                Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+                timeoutPromise
+            ]);
+            clearTimeout(timerId);
+            if (loc?.coords) {
+                setCurrentPos({ lat: loc.coords.latitude, lon: loc.coords.longitude });
+            }
+        } catch {
+            if (!lastKnown?.coords) {
+                setCurrentPos({ lat: 6.9271, lon: 79.8612 });
+            }
+        }
 
         // Compass orientation listener
         headingSub.current = await Location.watchHeadingAsync((data) => {
             setHeading(data.trueHeading !== -1 ? data.trueHeading : data.magHeading);
         });
 
-        // "Auto-Drop" Breadcrumb every 30 mins simulation
-        setInterval(() => dropBreadcrumb(), 30 * 60 * 1000);
+        // "Auto-Drop" Breadcrumb every 30 mins (cleared on unmount)
+        if (autoDropIntervalRef.current) clearInterval(autoDropIntervalRef.current);
+        autoDropIntervalRef.current = setInterval(() => dropBreadcrumb(false), 30 * 60 * 1000);
     };
 
     useEffect(() => {
@@ -82,18 +108,24 @@ export default function BreadcrumbScreen({ navigation }) {
         }
     }, [currentPos, safeLocation]);
 
-    const dropBreadcrumb = async () => {
+    const dropBreadcrumb = async (isManual = true) => {
         try {
-            const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+            const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
             const newCrumb = { lat: loc.coords.latitude, lon: loc.coords.longitude, timestamp: Date.now() };
             setCurrentPos({ lat: newCrumb.lat, lon: newCrumb.lon });
-            
-            const updated = [...breadcrumbs, newCrumb];
-            setBreadcrumbs(updated);
-            await AsyncStorage.setItem(BREADCRUMBS_KEY, JSON.stringify(updated));
-            Alert.alert("Success", "Dropped a manual breadcrumb at your current location.");
+
+            setBreadcrumbs((prev) => {
+                const updated = [...prev, newCrumb];
+                AsyncStorage.setItem(BREADCRUMBS_KEY, JSON.stringify(updated)).catch(() => {});
+                return updated;
+            });
+            if (isManual) {
+                Alert.alert("Success", "Dropped a manual breadcrumb at your current location.");
+            }
         } catch (e) {
-            Alert.alert("Error", "Could not get current location.");
+            if (isManual) {
+                Alert.alert("Error", "Could not get current location.");
+            }
         }
     };
 
@@ -223,7 +255,7 @@ export default function BreadcrumbScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
-    safeArea: { flex: 1, backgroundColor: '#f8fafc', paddingTop: Platform.OS === 'android' ? 30 : 0 },
+    safeArea: { flex: 1, backgroundColor: '#f8fafc' },
     header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, backgroundColor: '#fff', elevation: 2 },
     headerTitle: { fontSize: 18, fontWeight: 'bold', color: '#1e3a8a' },
     
@@ -243,7 +275,7 @@ const styles = StyleSheet.create({
     compassBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
 
     // Compass Mode (Dark High-Contrast)
-    compassContainer: { flex: 1, backgroundColor: '#000', paddingTop: Platform.OS === 'android' ? 30 : 0 },
+    compassContainer: { flex: 1, backgroundColor: '#000' },
     exitCompassBtn: { flexDirection: 'row', alignItems: 'center', padding: 20 },
     exitText: { color: '#fff', fontSize: 18, marginLeft: 10, fontWeight: 'bold' },
     

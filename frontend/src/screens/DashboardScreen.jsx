@@ -1,5 +1,6 @@
 import React from 'react';
-import { StyleSheet, View, ScrollView, Text, ImageBackground, SafeAreaView, Platform } from 'react-native';
+import { StyleSheet, View, ScrollView, Text, ImageBackground, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Navbar from '../components/Navbar';
 import RiskMapCard from '../components/RiskMapCard';
 import SOSButton from '../components/SOSButton';
@@ -27,7 +28,7 @@ export default function DashboardScreen({ navigation }) {
 
               <SOSButton />
 
-              <RiskMapCard onPress={() => navigation.navigate('RiskDetail')} />
+              <RiskMapCard onPress={(initialData) => navigation.navigate('RiskDetail', { initialData })} />
 
               <FamilyList onPress={() => navigation.navigate('Family')} />
 
@@ -61,7 +62,6 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
-    paddingTop: Platform.OS === 'android' ? 30 : 0,
   },
   
   // --- Existing Styles ---

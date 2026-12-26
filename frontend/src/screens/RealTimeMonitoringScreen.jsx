@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, View, Text, ScrollView, Dimensions, TouchableOpacity, ActivityIndicator, Linking, Modal, FlatList } from 'react-native';
+import { StyleSheet, View, Text, ScrollView, Dimensions, TouchableOpacity, ActivityIndicator, Linking, Modal, FlatList, Alert } from 'react-native';
 import DetailLayout from '../components/DetailLayout';
 import MapView, { Circle, Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -40,14 +40,17 @@ export default function RealTimeMonitoringScreen({ navigation }) {
                 }
                 setLocation(userLoc);
 
-                // 2. Get Family Locations
-                const famResponse = await familyService.getFamilyRisk(userId);
-                setFamilyMembers(famResponse.data || []);
+                // 2. Fetch Family Locations & Weather Forecast in parallel
+                const [famResult, riskResult] = await Promise.allSettled([
+                    familyService.getFamilyRisk(userId),
+                    riskService.getRiskData(userLoc.lat, userLoc.lon),
+                ]);
 
-                // 3. Get Weather Forecast (Rainfall)
-                const riskResponse = await riskService.getRiskData(userLoc.lat, userLoc.lon);
-                if (riskResponse.data && riskResponse.data.weather && riskResponse.data.weather.forecast) {
-                    setWeatherForecast(riskResponse.data.weather.forecast);
+                if (famResult.status === 'fulfilled') {
+                    setFamilyMembers(famResult.value.data || []);
+                }
+                if (riskResult.status === 'fulfilled' && riskResult.value.data?.weather?.forecast) {
+                    setWeatherForecast(riskResult.value.data.weather.forecast);
                 }
 
             } catch (e) {
@@ -77,17 +80,17 @@ export default function RealTimeMonitoringScreen({ navigation }) {
                 const url = `https://www.google.com/maps/dir/?api=1&destination=${nearest.lat},${nearest.lon}&travelmode=driving`;
                 Linking.openURL(url);
             } else {
-                alert("No shelters found nearby.");
+                Alert.alert("No Shelters", "No shelters found nearby.");
             }
         } catch (error) {
             console.log("Nav error", error);
-            alert("Failed to find shelters.");
+            Alert.alert("Error", "Failed to find shelters.");
         }
     };
 
     const handleNavigateToFamily = (member) => {
         if (!member.location) {
-            alert("Member location unknown.");
+            Alert.alert("Location Unknown", "Member location unknown.");
             return;
         }
         const url = `https://www.google.com/maps/dir/?api=1&destination=${member.location.lat},${member.location.lon}&travelmode=driving`;
@@ -129,7 +132,7 @@ export default function RealTimeMonitoringScreen({ navigation }) {
             color="#e0f2fe"
             navigation={navigation}
         >
-            <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+            <View style={{ paddingBottom: 40 }}>
 
                 {/* 1. Interactive Flood Heatmap */}
                 <View style={styles.section}>
@@ -257,7 +260,7 @@ export default function RealTimeMonitoringScreen({ navigation }) {
                     {/* Navigate to Family Member button removed based on user request */}
                 </View>
 
-            </ScrollView>
+            </View>
 
             {/* Family Selection Modal */}
             <Modal visible={showFamilyModal} transparent animationType="slide">

@@ -7,11 +7,11 @@ import {
   TouchableOpacity, 
   Alert, 
   ImageBackground, 
-  SafeAreaView, 
   Platform,
   ScrollView,
   KeyboardAvoidingView
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import GlassCard from '../components/GlassCard';
 import { authService } from '../services/authService';
 

@@ -1,41 +1,14 @@
 import * as React from 'react';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, LogBox } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
-import { createStackNavigator } from '@react-navigation/stack';
-import { auth, db, storage } from './src/firebase';
-import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { auth } from './src/firebase';
 import * as Linking from 'expo-linking';
 
-// 🔥 Firebase Connection Test
-const testFirebaseConnection = async () => {
-  console.log('🔥 Testing Firebase connection...');
-  try {
-    // ✅ Test 1: Auth
-    console.log('🔐 Auth:', auth ? '✅ Connected' : '❌ Failed');
-
-    // ✅ Test 2: Firestore - write & read (handles permission denied as proof of connection)
-    try {
-      const testRef = doc(db, '_connection_test', 'ping');
-      await setDoc(testRef, { status: 'ok', time: serverTimestamp() });
-      await getDoc(testRef);
-      console.log('📦 Firestore: ✅ Connected');
-    } catch (e) {
-      if (e.code === 'permission-denied') {
-        console.log('📦 Firestore: ✅ Connected (But writes are blocked by Security Rules, which is normal)');
-      } else {
-        console.log('📦 Firestore: ❌ Failed - ' + e.message);
-      }
-    }
-
-    // ✅ Test 3: Storage
-    console.log('☁️ Storage:', storage ? '✅ Connected' : '❌ Failed');
-
-    console.log('🎉 All Firebase services are accessible!');
-  } catch (error) {
-    console.error('❌ Firebase connection error:', error.message);
-  }
-};
+// Suppress transient Firestore offline notices from blocking the UI during network drops
+LogBox.ignoreLogs(['@firebase/firestore: Firestore']);
 
 // --- Screen Imports ---
 import LoginScreen from './src/screens/LoginScreen';
@@ -77,7 +50,7 @@ import HotlinesScreen from './src/screens/HotlinesScreen';
 import AmbulanceServicesScreen from './src/screens/AmbulanceServicesScreen';
 import HospitalsClinicsScreen from './src/screens/HospitalsClinicsScreen';
 
-const Stack = createStackNavigator();
+const Stack = createNativeStackNavigator();
 
 export default function App() {
   const [user, setUser] = React.useState(null);
@@ -86,16 +59,15 @@ export default function App() {
   // Handle user state changes
   function handleAuthStateChanged(user) {
     setUser(user);
-    if (initializing) setInitializing(false);
+    setInitializing(false);
   }
 
   React.useEffect(() => {
     const subscriber = auth.onAuthStateChanged(handleAuthStateChanged);
-    testFirebaseConnection();
 
     // 🛡️ Safety timeout: If Firebase takes too long, stop blocking the app
     const timer = setTimeout(() => {
-      if (initializing) setInitializing(false);
+      setInitializing(false);
     }, 5000);
 
     return () => {
@@ -126,12 +98,13 @@ export default function App() {
     };
 
     return (
+        <SafeAreaProvider>
         <NavigationContainer linking={linking}>
       <View style={{ flex: 1, backgroundColor: '#121212' }}>
         <Stack.Navigator
           screenOptions={{
             headerShown: false,
-            cardStyle: { backgroundColor: 'transparent' },
+            contentStyle: { backgroundColor: 'transparent' },
           }}
         >
           {user ? (
@@ -185,5 +158,6 @@ export default function App() {
       </View>
       <StatusBar style="light" />
     </NavigationContainer>
+    </SafeAreaProvider>
   );
 }

@@ -42,8 +42,20 @@ app.get('/api/floods', async (req, res) => {
     }
 });
 
+// Helper to pick a non-internal IPv4 address (preferring Wi-Fi)
+function getLocalIPv4() {
+    const interfaces = require('os').networkInterfaces();
+    const wifi = (interfaces['Wi-Fi'] || []).find(iface => iface.family === 'IPv4' && !iface.internal);
+    if (wifi) return wifi.address;
+    for (const addrs of Object.values(interfaces)) {
+        const ipv4 = (addrs || []).find(iface => iface.family === 'IPv4' && !iface.internal);
+        if (ipv4) return ipv4.address;
+    }
+    return 'YOUR_IP';
+}
+
 // Start Server
 app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server is running on port ${PORT}`);
-    console.log(`Network Access: http://${require('os').networkInterfaces()['Wi-Fi']?.[1]?.address || 'YOUR_IP'}:${PORT}`);
+    console.log(`Network Access: http://${getLocalIPv4()}:${PORT}`);
 });

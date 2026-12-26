@@ -38,23 +38,45 @@ export default function DigitalFlareScreen({ navigation }) {
             const user = authService.getCurrentUser();
             if (!user) return;
             
-            // 1. Grab Local Contacts from Connect storage
-            const data = await AsyncStorage.getItem("connect_members_list");
-            const localMembers = data ? JSON.parse(data) : [];
+            // 1. Fetch synced contacts from backend, fall back to local AsyncStorage offline
+            let members = [];
+            try {
+                const response = await familyService.getConnectMembers(user.uid);
+                if (Array.isArray(response.data)) {
+                    members = response.data;
+                    await AsyncStorage.setItem("connect_members_list", JSON.stringify(members));
+                }
+            } catch (apiErr) {
+                console.warn("DigitalFlare offline fallback:", apiErr.message);
+                const data = await AsyncStorage.getItem("connect_members_list");
+                members = data ? JSON.parse(data) : [];
+            }
+            setFamilyMembers(members);
             
-            // 2. Grab Live Location for Haversine without hanging
+            // 2. Grab Live Location for Haversine with 3s timeout
             let { status } = await Location.requestForegroundPermissionsAsync();
             if (status === 'granted') {
                 let loc = await Location.getLastKnownPositionAsync({});
                 if (!loc) {
-                    loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+                    let timerId;
+                    const timeoutPromise = new Promise((_, reject) => {
+                        timerId = setTimeout(() => reject(new Error('Location timeout')), 3000);
+                    });
+                    try {
+                        loc = await Promise.race([
+                            Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+                            timeoutPromise
+                        ]);
+                    } finally {
+                        clearTimeout(timerId);
+                    }
                 }
-                setCurrentPos({ lat: loc.coords.latitude, lon: loc.coords.longitude });
+                if (loc?.coords) {
+                    setCurrentPos({ lat: loc.coords.latitude, lon: loc.coords.longitude });
+                }
             }
-            
-            setFamilyMembers(localMembers);
         } catch (error) {
-            console.log(error);
+            console.warn("DigitalFlare load error:", error.message);
         } finally {
             setLoading(false);
         }

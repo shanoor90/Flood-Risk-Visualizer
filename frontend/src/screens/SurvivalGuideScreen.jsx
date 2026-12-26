@@ -1,5 +1,6 @@
 import React from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, ScrollView, SafeAreaView, Platform } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, ScrollView, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 export default function SurvivalGuideScreen({ navigation }) {
@@ -80,7 +81,6 @@ const styles = StyleSheet.create({
     safeArea: {
         flex: 1,
         backgroundColor: '#f0fdf4', // Light green theme as per screenshot
-        paddingTop: Platform.OS === 'android' ? 30 : 0,
     },
     header: {
         flexDirection: 'row',
