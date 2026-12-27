@@ -1,4 +1,6 @@
 import axios from 'axios';
+import { NativeModules } from 'react-native';
+import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
 import { db } from '../firebase';
 import {
@@ -16,18 +18,38 @@ import {
     serverTimestamp
 } from 'firebase/firestore';
 
-// Auto-detect backend host from Expo dev URL so switching Wi-Fi/hotspot works without manual edits
-function resolveBaseUrl() {
-    try {
-        const expoUrl = Linking.createURL('/');
-        const match = expoUrl.match(/\/\/(\d{1,3}(?:\.\d{1,3}){3})/);
-        if (match && match[1]) {
-            return `http://${match[1]}:5000/api/v1`;
-        }
-    } catch {
-        // Ignore and use fallback below
+// Auto-detect backend host across Expo Go SDK 58 sources (LAN, hotspot, etc.)
+function extractIPv4(value) {
+    if (typeof value !== 'string') return null;
+    const match = value.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/);
+    if (match && match[1] && match[1] !== '127.0.0.1' && match[1] !== '0.0.0.0') {
+        return match[1];
     }
-    return 'http://192.168.8.101:5000/api/v1';
+    return null;
+}
+
+function resolveBaseUrl() {
+    const candidates = [
+        Constants.expoConfig?.hostUri,
+        Constants.expoGoConfig?.debuggerHost,
+        Constants.manifest2?.extra?.expoGo?.debuggerHost,
+        NativeModules.SourceCode?.scriptURL,
+    ];
+
+    try {
+        candidates.push(Linking.createURL('/'));
+    } catch {
+        // Ignore if Linking URL cannot be resolved yet
+    }
+
+    for (const candidate of candidates) {
+        const ip = extractIPv4(candidate);
+        if (ip) {
+            return `http://${ip}:5000/api/v1`;
+        }
+    }
+
+    return 'http://10.212.255.249:5000/api/v1';
 }
 
 const BASE_URL = resolveBaseUrl();
@@ -60,6 +82,73 @@ const riskCache = {};
 const riskInFlight = {};
 let lastRiskData = null;
 
+// Direct Open-Meteo HTTPS fallback if local Express server is unreachable
+async function fetchRiskDirectFromOpenMeteo(lat, lon) {
+    const response = await axios.get('https://api.open-meteo.com/v1/forecast', {
+        params: {
+            latitude: lat,
+            longitude: lon,
+            current: 'temperature_2m,relative_humidity_2m,rain,wind_speed_10m',
+            daily: 'precipitation_sum',
+            timezone: 'auto',
+        },
+        timeout: 6000,
+    });
+
+    const elevation = Number(response.data.elevation) || 10;
+    const current = response.data.current || {};
+    const dailyRain = Array.isArray(response.data.daily?.precipitation_sum)
+        ? response.data.daily.precipitation_sum.map((val) => Number(val) || 0)
+        : [];
+    const totalRain = parseFloat(dailyRain.reduce((sum, val) => sum + val, 0).toFixed(1));
+    const rainfall = parseFloat((Number(current.rain) || 0).toFixed(1));
+    const humidity = Number(current.relative_humidity_2m) || 0;
+    const stormIntensity = Math.round(Math.min(100, (Number(current.wind_speed_10m) || 0) * 2));
+    const waterLevel = Math.max(0, parseFloat((0.2 + totalRain / 40).toFixed(2)));
+    const time = current.time || new Date().toISOString();
+
+    const weather = {
+        temp: current.temperature_2m ?? 0,
+        humidity,
+        rainfall,
+        stormIntensity,
+        waterLevel,
+        elevation,
+        time,
+        forecast: dailyRain,
+        totalRain,
+    };
+
+    const rawScore = (totalRain * 0.5) + (stormIntensity * 0.3) + (humidity * 0.2);
+    const score = Number.isFinite(rawScore) ? rawScore : 0;
+
+    let level = 'LOW';
+    let color = '#16a34a';
+    if (score > 80) {
+        level = 'SEVERE';
+        color = '#dc2626';
+    } else if (score > 55) {
+        level = 'HIGH';
+        color = '#ea580c';
+    } else if (score > 30) {
+        level = 'MODERATE';
+        color = '#ca8a04';
+    }
+
+    if (waterLevel > 2.0 || (totalRain > 50 && elevation < 10)) {
+        level = 'SEVERE';
+        color = '#dc2626';
+    }
+
+    return {
+        location: { lat, lon },
+        weather,
+        risk: { score: score.toFixed(2), level, color, lastUpdated: time },
+        timestamp: new Date().toISOString(),
+        source: 'direct-open-meteo',
+    };
+}
+
 export const riskService = {
     getCachedRiskData: () => lastRiskData,
     getRiskData: async (lat, lon, { forceRefresh = false } = {}) => {
@@ -77,15 +166,22 @@ export const riskService = {
             return riskInFlight[cacheKey];
         }
 
-        const request = api.get(`/risk?lat=${parsedLat}&lon=${parsedLon}`)
-            .then((response) => {
+        const request = (async () => {
+            try {
+                const response = await api.get(`/risk?lat=${parsedLat}&lon=${parsedLon}`, { timeout: 5000 });
                 riskCache[cacheKey] = { data: response.data, timestamp: Date.now() };
                 lastRiskData = response.data;
                 return response;
-            })
-            .finally(() => {
+            } catch (backendError) {
+                console.warn('[API] Backend risk endpoint unreachable, trying Open-Meteo directly:', backendError.message);
+                const directData = await fetchRiskDirectFromOpenMeteo(parsedLat, parsedLon);
+                riskCache[cacheKey] = { data: directData, timestamp: Date.now() };
+                lastRiskData = directData;
+                return { data: directData };
+            } finally {
                 delete riskInFlight[cacheKey];
-            });
+            }
+        })();
 
         riskInFlight[cacheKey] = request;
         return request;
@@ -205,8 +301,32 @@ export const inviteService = {
     }
 };
 
+const OFFLINE_GUIDE_FALLBACK = {
+    firstAid: [
+        { id: 1, title: 'Treating Hypothermia', content: 'Move victim to dry area, remove wet clothes, cover with blankets.' },
+        { id: 2, title: 'Wound Care', content: 'Clean with pure water, apply pressure to stop bleeding.' },
+    ],
+    emergencyContacts: [
+        { name: 'National Hotline', number: '119' },
+        { name: 'Disaster Management Center', number: '117' },
+        { name: 'Ambulance', number: '1990' },
+    ],
+    tips: [
+        'Store enough clean water for 3 days.',
+        'Keep an emergency radio with batteries.',
+        'Know your local evacuation routes.',
+    ],
+};
+
 export const guideService = {
-    getGuide: () => api.get('/guide'),
+    getGuide: async () => {
+        try {
+            return await api.get('/guide');
+        } catch (error) {
+            console.warn('[API] Using embedded offline guide fallback:', error.message);
+            return { data: OFFLINE_GUIDE_FALLBACK };
+        }
+    },
     getShelters: (lat, lon) => api.get(`/guide/shelters?lat=${lat}&lon=${lon}`),
     markSafe: (data) => api.post('/guide/mark-safe', data),
 };
